@@ -11,11 +11,15 @@ Minimal Node.js static server hosting the Three.js example **physics_rapier_vehi
    ```bash
    npm install
    ```
-2. Start the server:
+2. Start the server (production mode):
    ```bash
    npm start
    ```
-3. Open http://localhost:3000 in your browser (open multiple tabs to see remote cars).
+3. Start with hot-reload during development:
+    ```bash
+    npm run dev
+    ```
+4. Open http://localhost:3000 in your browser (open multiple tabs to see remote cars).
 
 Optional:
 - Copy .env.example to .env and set PORT if you want a different port.
