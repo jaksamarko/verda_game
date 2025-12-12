@@ -36,6 +36,14 @@ export function createCar({ physics, scene }) {
   return { car, chassis, vehicleController, wheels };
 }
 
+export function removeVehicle(physics, scene, vehicle) {
+  if (!vehicle || !vehicle.car) return;
+  if (physics && physics.removeMesh) {
+    physics.removeMesh(vehicle.car);
+  }
+  scene.remove(vehicle.car);
+}
+
 export function updateWheels(vehicleController, wheels) {
   if (!vehicleController) return;
 

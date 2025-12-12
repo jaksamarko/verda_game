@@ -101,13 +101,16 @@ async function RapierPhysics() {
 		const index = meshes.indexOf( mesh );
 		if ( index !== - 1 ) {
 			meshes.splice( index, 1 );
-			meshMap.delete( mesh );
-			if ( ! mesh.userData.physics ) return;
-			const body = mesh.userData.physics.body;
-			const collider = mesh.userData.physics.collider;
+		}
+
+		const entry = meshMap.get( mesh ) || mesh.userData.physics;
+		if ( entry ) {
+			const { body, collider } = entry;
 			if ( body ) removeBody( body );
 			if ( collider ) removeCollider( collider );
 		}
+
+		meshMap.delete( mesh );
 	}
 
 	function createInstancedBody( mesh, mass, shape ) {
