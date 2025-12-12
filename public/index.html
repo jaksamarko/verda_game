@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Three.js Rapier Vehicle Controller</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="info">
+    <a href="https://threejs.org" target="_blank" rel="noopener">three.js</a> physics -
+    <a href="https://github.com/dimforge/rapier.js" target="_blank" rel="noopener">rapier</a> vehicle controller
+    <p>WASD or Arrow keys to move</p>
+    <p>Space to brake</p>
+    <p>R to reset</p>
+  </div>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

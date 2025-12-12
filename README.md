@@ -1,0 +1,31 @@
+# Three.js Rapier Vehicle Controller (Local Copy)
+
+Minimal Node.js static server hosting the Three.js example **physics_rapier_vehicle_controller**.
+
+## Requirements
+- Node.js 18+
+- npm
+
+## Setup
+1. Install dependencies:
+   ```bash
+   npm install
+   ```
+2. Start the server:
+   ```bash
+   npm start
+   ```
+3. Open http://localhost:3000 in your browser.
+
+## Controls
+- `W` / `ArrowUp`: Accelerate forward
+- `S` / `ArrowDown`: Reverse
+- `A` / `ArrowLeft`: Steer left
+- `D` / `ArrowRight`: Steer right
+- `Space`: Brake
+- `R`: Reset car position
+
+## Notes
+- Uses CDN imports for three.js and addons; no local bundling needed.
+- Rapier physics is pulled via the built-in helper in `three/addons/physics/RapierPhysics.js`.
+- Static assets are served from `/public` by a minimal Express server.

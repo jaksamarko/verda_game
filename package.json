@@ -1,0 +1,20 @@
+{
+  "name": "verda_game",
+  "version": "0.1.0",
+  "description": "Minimal Node.js static server hosting the Three.js physics_rapier_vehicle_controller example.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [
+    "three.js",
+    "rapier",
+    "physics",
+    "example"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}
