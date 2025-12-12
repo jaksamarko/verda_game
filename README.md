@@ -1,6 +1,6 @@
 # Three.js Rapier Vehicle Controller (Local Copy)
 
-Minimal Node.js static server hosting the Three.js example **physics_rapier_vehicle_controller**.
+Minimal Node.js static server hosting the Three.js example **physics_rapier_vehicle_controller** with lightweight Socket.IO syncing so each browser tab/client is a car.
 
 ## Requirements
 - Node.js 18+
@@ -15,7 +15,10 @@ Minimal Node.js static server hosting the Three.js example **physics_rapier_vehi
    ```bash
    npm start
    ```
-3. Open http://localhost:3000 in your browser.
+3. Open http://localhost:3000 in your browser (open multiple tabs to see remote cars).
+
+Optional:
+- Copy .env.example to .env and set PORT if you want a different port.
 
 ## Controls
 - `W` / `ArrowUp`: Accelerate forward
@@ -26,6 +29,8 @@ Minimal Node.js static server hosting the Three.js example **physics_rapier_vehi
 - `R`: Reset car position
 
 ## Notes
-- Uses CDN imports for three.js and addons; no local bundling needed.
+- Uses CDN imports for three.js, addons, and Socket.IO client; no bundling needed.
 - Rapier physics is pulled via the built-in helper in `three/addons/physics/RapierPhysics.js`.
-- Static assets are served from `/public` by a minimal Express server.
+- Socket.IO mirrors each client's car pose to others; physics runs locally per client.
+- Static assets are served from `/public` by a minimal Express + Socket.IO server.
+- Scene/physics/input/network logic is split across modules for readability (see public/scene.js, physics.js, input.js, remote.js, network.js).

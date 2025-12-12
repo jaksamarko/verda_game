@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RapierPhysics } from 'three/addons/physics/RapierPhysics.js';
-import { RapierHelper } from 'three/addons/helpers/RapierHelper.js';
-import Stats from 'three/addons/libs/stats.module.js';
+import { setupScene } from './scene.js';
+import { initPhysics, createCar, updateWheels } from './physics.js';
+import { createMovementState, bindInput } from './input.js';
+import { connectToServer, sendState } from './network.js';
+import { createRemoteManager } from './remote.js';
 
 let camera;
 let scene;
@@ -16,83 +17,30 @@ let chassis;
 let wheels = [];
 let movement;
 let vehicleController;
+let socket;
+let clientId;
+let remoteManager;
+const NETWORK_INTERVAL_MS = 70;
+let lastNetworkSync = 0;
+let unbindInput;
 
 init();
 
 async function init() {
-  scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xbfd1e5);
-
-  camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
-  camera.position.set(0, 4, 10);
-
-  const ambient = new THREE.HemisphereLight(0x555555, 0xffffff);
-  scene.add(ambient);
-
-  const light = new THREE.DirectionalLight(0xffffff, 4);
-  light.position.set(0, 12.5, 12.5);
-  light.castShadow = true;
-  light.shadow.radius = 3;
-  light.shadow.blurSamples = 8;
-  light.shadow.mapSize.width = 2048;
-  light.shadow.mapSize.height = 2048;
-  const size = 40;
-  light.shadow.camera.left = -size;
-  light.shadow.camera.right = size;
-  light.shadow.camera.top = size;
-  light.shadow.camera.bottom = -size;
-  light.shadow.camera.near = 1;
-  light.shadow.camera.far = 50;
-  scene.add(light);
-
-  renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(window.devicePixelRatio);
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.shadowMap.enabled = true;
-  document.body.appendChild(renderer.domElement);
+  ({ scene, camera, renderer, controls, stats } = setupScene());
   renderer.setAnimationLoop(animate);
 
-  controls = new OrbitControls(camera, renderer.domElement);
-  controls.target = new THREE.Vector3(0, 2, 0);
-  controls.update();
+  ({ physics, physicsHelper } = await initPhysics(scene));
+  ({ car, chassis, vehicleController, wheels } = createCar({ physics, scene }));
 
-  const groundGeometry = new THREE.BoxGeometry(100, 0.5, 100);
-  const groundMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff });
-  const ground = new THREE.Mesh(groundGeometry, groundMaterial);
-  ground.receiveShadow = true;
-  ground.position.set(0, -0.25, -20);
-  ground.userData.physics = { mass: 0 };
-  scene.add(ground);
+  movement = createMovementState();
+  unbindInput = bindInput(movement);
+  window.addEventListener('resize', onWindowResize);
 
-  new THREE.TextureLoader().load('https://threejs.org/examples/textures/grid.png', (texture) => {
-    texture.wrapS = THREE.RepeatWrapping;
-    texture.wrapT = THREE.RepeatWrapping;
-    texture.repeat.set(80, 80);
-    ground.material.map = texture;
-    ground.material.needsUpdate = true;
-  });
-
-  addRamps();
-
-  stats = new Stats();
-  document.body.appendChild(stats.dom);
-
-  await initPhysics();
+  remoteManager = createRemoteManager(scene);
+  connectNetwork();
 
   onWindowResize();
-
-  movement = {
-    forward: 0,
-    right: 0,
-    brake: 0,
-    reset: false,
-    accelerateForce: { value: 0, min: -30, max: 30, step: 1 },
-    brakeForce: { value: 0, min: 0, max: 1, step: 0.05 }
-  };
-
-  window.addEventListener('keydown', onKeyDown);
-  window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('resize', onWindowResize);
 }
 
 async function initPhysics() {
@@ -239,7 +187,18 @@ function animate() {
   if (vehicleController) {
     updateCarControl();
     vehicleController.updateVehicle(1 / 60);
-    updateWheels();
+    updateWheels(vehicleController, wheels);
+  }
+
+  if (socket && socket.connected && car) {
+    const now = performance.now();
+    if (now - lastNetworkSync > NETWORK_INTERVAL_MS) {
+      sendState(socket, {
+        position: car.position.toArray(),
+        quaternion: car.quaternion.toArray()
+      });
+      lastNetworkSync = now;
+    }
   }
 
   if (controls && car) {
@@ -253,36 +212,38 @@ function animate() {
   stats.update();
 }
 
-function onKeyDown(event) {
-  if (event.key === 'w' || event.key === 'ArrowUp') movement.forward = -1;
-  if (event.key === 's' || event.key === 'ArrowDown') movement.forward = 1;
-  if (event.key === 'a' || event.key === 'ArrowLeft') movement.right = 1;
-  if (event.key === 'd' || event.key === 'ArrowRight') movement.right = -1;
-  if (event.key === 'r') movement.reset = true;
-  if (event.key === ' ') movement.brake = 1;
+function connectNetwork() {
+  socket = connectToServer({
+    onWelcome: ({ id }) => {
+      clientId = id;
+    },
+    onState: handleRemoteState,
+    onBatch: handleRemoteBatch,
+    onSpawn: handleRemoteSpawn,
+    onDespawn: handleRemoteDespawn
+  });
 }
 
-function onKeyUp(event) {
-  if (event.key === 'w' || event.key === 's' || event.key === 'ArrowUp' || event.key === 'ArrowDown') movement.forward = 0;
-  if (event.key === 'a' || event.key === 'd' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') movement.right = 0;
-  if (event.key === 'r') movement.reset = false;
-  if (event.key === ' ') movement.brake = 0;
+function handleRemoteState(payload) {
+  if (!payload || payload.id === clientId) return;
+  remoteManager.handleRemoteState(payload);
 }
 
-function addRamps() {
-  const rampGeometry = new THREE.BoxGeometry(8, 1, 8);
-  const rampMaterial = new THREE.MeshStandardMaterial({ color: 0xdddddd });
-
-  const ramp1 = new THREE.Mesh(rampGeometry, rampMaterial);
-  ramp1.position.set(-6, -0.25, -8);
-  ramp1.rotation.x = -Math.PI * 0.2;
-  ramp1.castShadow = true;
-  ramp1.receiveShadow = true;
-  ramp1.userData.physics = { mass: 0 };
-  scene.add(ramp1);
-
-  const ramp2 = ramp1.clone();
-  ramp2.position.set(6, -0.25, -12);
-  ramp2.rotation.x = -Math.PI * 0.25;
-  scene.add(ramp2);
+function handleRemoteBatch(states) {
+  if (!states || !Array.isArray(states)) return;
+  remoteManager.handleRemoteBatch(states.filter((s) => s.id !== clientId));
 }
+
+function handleRemoteSpawn({ id }) {
+  if (!id || id === clientId) return;
+  remoteManager.handleRemoteSpawn({ id });
+}
+
+function handleRemoteDespawn({ id }) {
+  if (!id) return;
+  remoteManager.handleRemoteDespawn({ id });
+}
+
+window.addEventListener('beforeunload', () => {
+  if (unbindInput) unbindInput();
+});

@@ -1,12 +1,13 @@
-const path = require('path');
-const express = require('express');
+const http = require('http');
+require('dotenv').config();
+const app = require('./app');
+const { createSocketServer } = require('./socket');
 
-const app = express();
 const PORT = process.env.PORT || 3000;
-const publicDir = path.join(__dirname, 'public');
 
-app.use(express.static(publicDir));
+const server = http.createServer(app);
+createSocketServer(server);
 
-app.listen(PORT, () => {
+server.listen(PORT, () => {
   console.log(`Three.js example server running at http://localhost:${PORT}`);
 });
