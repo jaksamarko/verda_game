@@ -1,83 +1,86 @@
 const { Server } = require('socket.io');
+const { createPhysicsServer } = require('./physics-server');
 
-function createSocketServer(httpServer) {
+const CLIENT_IDLE_MS = Math.max(parseInt(process.env.SOCKET_IDLE_MS || '5000', 10) || 0, 0);
+const TICK_RATE = Math.max(parseInt(process.env.PHYSICS_TICK_HZ || '60', 10) || 0, 1);
+const SNAPSHOT_RATE = Math.max(parseInt(process.env.PHYSICS_SNAPSHOT_HZ || '15', 10) || 0, 1);
+
+async function createSocketServer(httpServer) {
   const io = new Server(httpServer, {
     cors: { origin: '*' },
     pingInterval: 25000,
     pingTimeout: 90000
   });
 
-  let hostId = null;
-  const lastState = new Map();
-
-  const getHostSocket = () => hostId ? io.sockets.sockets.get(hostId) : null;
-
-  const emitStateBatch = (targetSocket) => {
-    if (!targetSocket) return;
-    if (lastState.size === 0) return;
-    const cars = Array.from(lastState.entries()).map(([id, state]) => ({ id, ...state }));
-    targetSocket.emit('state-batch', { cars });
-  };
-
-  const promoteNewHost = () => {
-    const next = io.sockets.sockets.values().next();
-    if (!next.done && next.value) {
-      hostId = next.value.id;
-      io.emit('host-changed', { hostId });
-      emitStateBatch(next.value);
-    } else {
-      hostId = null;
+  const physics = await createPhysicsServer({
+    tickRate: TICK_RATE,
+    snapshotRate: SNAPSHOT_RATE,
+    onSnapshot: (snapshot) => {
+      io.emit('state', snapshot);
     }
-  };
+  });
+
+  physics.start();
 
   io.on('connection', (socket) => {
     const clientId = socket.id;
     let closed = false;
+    let idleTimer = null;
+
+    const touch = () => {
+      if (!CLIENT_IDLE_MS) return;
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        socket.disconnect(true);
+      }, CLIENT_IDLE_MS);
+    };
 
     const cleanupClient = () => {
       if (closed) return;
       closed = true;
-      lastState.delete(clientId);
+      clearTimeout(idleTimer);
       socket.broadcast.emit('despawn', { id: clientId });
-
-      if (clientId === hostId) {
-        promoteNewHost();
-      }
+      physics.removePlayer(clientId);
     };
 
-    if (!hostId) {
-      hostId = clientId;
-      io.emit('host-changed', { hostId });
+    console.log(`[socket] connect ${clientId}`);
+
+    physics.createPlayer(clientId);
+
+    const snapshot = physics.getSnapshot();
+    if (snapshot && snapshot.cars?.length) {
+      socket.emit('state-batch', snapshot);
     }
 
-    emitStateBatch(socket);
-
-    socket.emit('welcome', { id: clientId, hostId });
+    socket.emit('welcome', { id: clientId });
     socket.broadcast.emit('spawn', { id: clientId });
 
+    touch();
+
     socket.on('input', (payload) => {
+      touch();
       if (!payload) return;
-      const hostSocket = getHostSocket();
-      if (hostSocket) {
-        hostSocket.emit('input', { id: clientId, ...payload });
-      }
+      physics.updateInput(clientId, payload);
     });
 
     socket.on('state', (payload) => {
-      if (!payload || clientId !== hostId) return;
-      if (Array.isArray(payload.cars)) {
-        lastState.clear();
-        payload.cars.forEach((car) => {
-          if (car && car.id) lastState.set(car.id, { position: car.position, quaternion: car.quaternion });
-        });
-      }
-      socket.broadcast.emit('state', payload);
+      touch();
+      // ignore client state; server is authoritative
     });
 
-    socket.on('client-exit', () => cleanupClient());
+    socket.on('client-exit', () => {
+      touch();
+      cleanupClient();
+    });
+
+    socket.on('ping-check', (timestamp) => {
+      touch();
+      socket.emit('ping-ack', timestamp);
+    });
 
     socket.on('disconnect', () => {
       cleanupClient();
+      console.log(`[socket] disconnect ${clientId}`);
     });
   });
 

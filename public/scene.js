@@ -26,12 +26,22 @@ export function setupScene() {
   light.shadow.camera.bottom = -size;
   light.shadow.camera.near = 1;
   light.shadow.camera.far = 50;
+  light.shadow.bias = -0.0005; // help reduce shadow acne banding
+  light.shadow.normalBias = 0.03; // push receiver depth slightly for cleaner contact shadows
   scene.add(light);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(window.devicePixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
+  if ('outputColorSpace' in renderer) {
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+  } else {
+    renderer.outputEncoding = THREE.sRGBEncoding;
+  }
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   document.body.appendChild(renderer.domElement);
 
   const controls = new OrbitControls(camera, renderer.domElement);

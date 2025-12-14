@@ -11,10 +11,10 @@ export function createMovementState() {
 
 export function bindInput(movement) {
   function onKeyDown(event) {
-    if (event.key === 'w' || event.key === 'ArrowUp') movement.forward = -1;
-    if (event.key === 's' || event.key === 'ArrowDown') movement.forward = 1;
-    if (event.key === 'a' || event.key === 'ArrowLeft') movement.right = 1;
-    if (event.key === 'd' || event.key === 'ArrowRight') movement.right = -1;
+    if (event.key === 'w' || event.key === 'ArrowUp') movement.forward = 1;
+    if (event.key === 's' || event.key === 'ArrowDown') movement.forward = -1;
+    if (event.key === 'a' || event.key === 'ArrowLeft') movement.right = -1;
+    if (event.key === 'd' || event.key === 'ArrowRight') movement.right = 1;
     if (event.key === 'r') movement.reset = true;
     if (event.key === ' ') movement.brake = 1;
   }
