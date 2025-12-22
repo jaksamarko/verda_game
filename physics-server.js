@@ -11,7 +11,11 @@ const VEHICLE_ANGULAR_DAMPING = envNumber('VEHICLE_ANGULAR_DAMPING', 0.5);
 const VEHICLE_ENGINE_FORCE_MAX = envNumber('VEHICLE_ENGINE_FORCE_MAX', 30);
 const VEHICLE_ENGINE_FORCE_STEP = envNumber('VEHICLE_ENGINE_FORCE_STEP', 1);
 
-async function createPhysicsServer({ tickRate = 60, snapshotRate = 15, onSnapshot }) {
+const PLAYER_SPAWN_X_OFFSET = envNumber('PLAYER_SPAWN_X', 0);
+const PLAYER_SPAWN_Y = envNumber('PLAYER_SPAWN_Y', 1);
+const PLAYER_SPAWN_Z = envNumber('PLAYER_SPAWN_Z', 0);
+
+async function createPhysicsServer({ tickRate = 60, snapshotRate = 15, onSnapshot, mapService }) {
   const RAPIER = (await RAPIERPromise).default || (await RAPIERPromise);
   if (typeof RAPIER.init === 'function') {
     await RAPIER.init();
@@ -19,9 +23,31 @@ async function createPhysicsServer({ tickRate = 60, snapshotRate = 15, onSnapsho
   const gravity = new RAPIER.Vector3(0, -9.81, 0);
   const world = new RAPIER.World(gravity);
 
+  // Increase solver quality a bit for more stable contact resolution.
+  // Keep this conservative to avoid big perf hits.
+  try {
+    const ip = world.integrationParameters;
+    if (ip) {
+      if (typeof ip.numSolverIterations === 'number') ip.numSolverIterations = Math.max(ip.numSolverIterations, 8);
+      if (typeof ip.numInternalPgsIterations === 'number') ip.numInternalPgsIterations = Math.max(ip.numInternalPgsIterations, 2);
+      if (typeof ip.maxCcdSubsteps === 'number') ip.maxCcdSubsteps = Math.max(ip.maxCcdSubsteps, 2);
+    }
+  } catch (_) {}
+
+  if (mapService && typeof mapService.applyColliders === 'function') {
+    mapService.applyColliders(world, RAPIER);
+  }
+
   // Static ground
   const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-  world.createCollider(RAPIER.ColliderDesc.cuboid(50, 0.01, 50).setTranslation(0, -0.5, 0), groundBody);
+  world.createCollider(
+    RAPIER.ColliderDesc
+      .cuboid(50, 0.01, 50)
+      .setTranslation(0, -0.5, 0)
+      .setFriction(1.5)
+      .setRestitution(0.0),
+    groundBody
+  );
 
   const players = new Map();
 
@@ -32,10 +58,19 @@ async function createPhysicsServer({ tickRate = 60, snapshotRate = 15, onSnapsho
       .setCanSleep(true)
       .setLinearDamping(VEHICLE_LINEAR_DAMPING)
       .setAngularDamping(VEHICLE_ANGULAR_DAMPING)
-      .setAdditionalMass(10, true);
+      .setAdditionalMass(10, true)
+      // Helps prevent tunneling and improves contact reliability at speed.
+      .setCcdEnabled(true)
+      .setSoftCcdPrediction(0.5)
+      // Per-body extra iterations for better stacking/contact stability.
+      .setAdditionalSolverIterations(2);
     const chassis = world.createRigidBody(bodyDesc);
+      // Initial spawn offset so the player doesn't start exactly at the origin.
+      chassis.setTranslation({ x: PLAYER_SPAWN_X_OFFSET, y: PLAYER_SPAWN_Y, z: PLAYER_SPAWN_Z }, true);
+
     const collider = world.createCollider(
-      RAPIER.ColliderDesc.cuboid(1, 0.5, 2).setRestitution(0.8).setFriction(1.0),
+      // Avoid bouncy chassis contacts; rely on suspension/tires.
+      RAPIER.ColliderDesc.cuboid(1, 0.5, 2).setRestitution(0.0).setFriction(1.2),
       chassis
     );
 
@@ -94,7 +129,7 @@ async function createPhysicsServer({ tickRate = 60, snapshotRate = 15, onSnapsho
     players.forEach((entry) => {
       const { chassis, vehicleController, input, movement } = entry;
       if (input.reset) {
-        chassis.setTranslation({ x: 0, y: 1, z: 0 }, true);
+        chassis.setTranslation({ x: PLAYER_SPAWN_X_OFFSET, y: PLAYER_SPAWN_Y, z: PLAYER_SPAWN_Z }, true);
         chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
         chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
         movement.accelerateForce.value = 0;
@@ -139,10 +174,24 @@ async function createPhysicsServer({ tickRate = 60, snapshotRate = 15, onSnapsho
     const cars = Array.from(players.entries()).map(([id, entry]) => {
       const t = entry.chassis.translation();
       const r = entry.chassis.rotation();
+
+      const wheels = [];
+      const vc = entry.vehicleController;
+      if (vc && typeof vc.numWheels === 'function') {
+        const n = vc.numWheels();
+        for (let i = 0; i < n; i += 1) {
+          wheels.push({
+            steering: vc.wheelSteering(i),
+            rotation: vc.wheelRotation(i),
+            suspensionLength: vc.wheelSuspensionLength(i)
+          });
+        }
+      }
       return {
         id,
         position: [t.x, t.y, t.z],
         quaternion: [r.x, r.y, r.z, r.w],
+        wheels,
         seq: entry.input.seq || 0,
         ts: now
       };
@@ -166,7 +215,21 @@ async function createPhysicsServer({ tickRate = 60, snapshotRate = 15, onSnapsho
       const cars = Array.from(players.entries()).map(([id, entry]) => {
         const t = entry.chassis.translation();
         const r = entry.chassis.rotation();
-        return { id, position: [t.x, t.y, t.z], quaternion: [r.x, r.y, r.z, r.w], seq: entry.input.seq || 0, ts: now };
+
+        const wheels = [];
+        const vc = entry.vehicleController;
+        if (vc && typeof vc.numWheels === 'function') {
+          const n = vc.numWheels();
+          for (let i = 0; i < n; i += 1) {
+            wheels.push({
+              steering: vc.wheelSteering(i),
+              rotation: vc.wheelRotation(i),
+              suspensionLength: vc.wheelSuspensionLength(i)
+            });
+          }
+        }
+
+        return { id, position: [t.x, t.y, t.z], quaternion: [r.x, r.y, r.z, r.w], wheels, seq: entry.input.seq || 0, ts: now };
       });
       return { cars, ts: now };
     }
@@ -199,7 +262,7 @@ function updateCarControl(vehicle, movementInput) {
   const { forward, right, brake, reset } = movementInput;
 
   if (reset) {
-    chassis.setTranslation({ x: 0, y: 1, z: 0 }, true);
+    chassis.setTranslation({ x: PLAYER_SPAWN_X_OFFSET, y: PLAYER_SPAWN_Y, z: PLAYER_SPAWN_Z }, true);
     chassis.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
     chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
     chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);

@@ -67,25 +67,5 @@ export function setupScene() {
     ground.material.needsUpdate = true;
   });
 
-  addRamps(scene);
-
   return { scene, camera, renderer, controls, stats };
-}
-
-function addRamps(scene) {
-  const rampGeometry = new THREE.BoxGeometry(8, 1, 8);
-  const rampMaterial = new THREE.MeshStandardMaterial({ color: 0xdddddd });
-
-  const ramp1 = new THREE.Mesh(rampGeometry, rampMaterial);
-  ramp1.position.set(-6, -0.25, -8);
-  ramp1.rotation.x = -Math.PI * 0.2;
-  ramp1.castShadow = true;
-  ramp1.receiveShadow = true;
-  ramp1.userData.physics = { mass: 0 };
-  scene.add(ramp1);
-
-  const ramp2 = ramp1.clone();
-  ramp2.position.set(6, -0.25, -12);
-  ramp2.rotation.x = -Math.PI * 0.25;
-  scene.add(ramp2);
 }

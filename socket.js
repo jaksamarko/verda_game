@@ -5,7 +5,7 @@ const CLIENT_IDLE_MS = Math.max(parseInt(process.env.SOCKET_IDLE_MS || '5000', 1
 const TICK_RATE = Math.max(parseInt(process.env.PHYSICS_TICK_HZ || '60', 10) || 0, 1);
 const SNAPSHOT_RATE = Math.max(parseInt(process.env.PHYSICS_SNAPSHOT_HZ || '15', 10) || 0, 1);
 
-async function createSocketServer(httpServer) {
+async function createSocketServer(httpServer, { mapService } = {}) {
   const io = new Server(httpServer, {
     cors: { origin: '*' },
     pingInterval: 25000,
@@ -17,7 +17,8 @@ async function createSocketServer(httpServer) {
     snapshotRate: SNAPSHOT_RATE,
     onSnapshot: (snapshot) => {
       io.emit('state', snapshot);
-    }
+    },
+    mapService
   });
 
   physics.start();
@@ -53,6 +54,10 @@ async function createSocketServer(httpServer) {
     }
 
     socket.emit('welcome', { id: clientId });
+    const mapPayload = mapService?.getClientMapPayload();
+    if (mapPayload) {
+      socket.emit('map-data', mapPayload);
+    }
     socket.broadcast.emit('spawn', { id: clientId });
 
     touch();

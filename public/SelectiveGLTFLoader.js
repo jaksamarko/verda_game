@@ -137,10 +137,20 @@ SelectiveGLTFLoader.prototype._applyTextures = function (root, textures) {
   if (!textures) return;
   root.traverse((obj) => {
     if (!obj.isMesh) return;
-    obj.material = obj.material ? obj.material.clone() : new THREE.MeshStandardMaterial();
-    Object.entries(textures).forEach(([key, tex]) => {
-      obj.material[key] = tex;
-    });
-    obj.material.needsUpdate = true;
+    const applyToMaterial = (material) => {
+      const next = material ? material.clone() : new THREE.MeshStandardMaterial();
+      Object.entries(textures).forEach(([key, tex]) => {
+        // Only apply as a fallback — do not overwrite textures authored in the GLB.
+        if (next[key] == null) next[key] = tex;
+      });
+      next.needsUpdate = true;
+      return next;
+    };
+
+    if (Array.isArray(obj.material)) {
+      obj.material = obj.material.map((m) => applyToMaterial(m));
+    } else {
+      obj.material = applyToMaterial(obj.material);
+    }
   });
 };

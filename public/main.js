@@ -3,6 +3,7 @@ import { setupScene } from './scene.js';
 import { createMovementState, bindInput } from './input.js';
 import { connectToServer, sendInput } from './network.js';
 import { createRemoteManager } from './remote.js';
+import { createMapManager } from './mapManager.js';
 import { loadEnv } from './env.js';
 
 const INPUT_SEND_INTERVAL_MS = 70;
@@ -19,6 +20,7 @@ let controls;
 let socket;
 let clientId;
 let remoteManager;
+let mapManager;
 let unbindInput;
 let localInput;
 let lastInputSync = 0;
@@ -38,6 +40,7 @@ async function init() {
   await loadEnv();
   ({ scene, camera, renderer, controls, stats } = setupScene());
   remoteManager = createRemoteManager(scene);
+  mapManager = createMapManager(scene);
 
   controls.addEventListener('start', () => {
     isPivoting = true;
@@ -113,7 +116,8 @@ function connectNetwork() {
     onBatch: handleRemoteBatch,
     onSpawn: handleRemoteSpawn,
     onDespawn: handleRemoteDespawn,
-    onInput: handleIncomingInput
+    onInput: handleIncomingInput,
+    onMapData: handleMapData
   });
 
   socket.on('ping-ack', (sentAt) => {
@@ -154,6 +158,10 @@ function handleRemoteDespawn({ id }) {
 
 function handleIncomingInput(payload) {
   // noop client side; server-authoritative
+}
+
+function handleMapData(mapData) {
+  mapManager?.rebuild(mapData);
 }
 
 function updateCarControl(vehicle, movement) {

@@ -1,15 +1,31 @@
 import { io } from 'https://cdn.socket.io/4.7.5/socket.io.esm.min.js';
 
-export function connectToServer({ onWelcome, onHostChanged, onState, onBatch, onSpawn, onDespawn, onInput }) {
+/**
+ * Creates a Socket.IO client connection and wires standard handlers.
+ *
+ * The server emits:
+ * - `welcome` (initial client id)
+ * - `state` / `state-batch`
+ * - `spawn` / `despawn`
+ * - `map-data`
+ */
+export function connectToServer(handlers = {}) {
   const socket = io();
 
-  if (onWelcome) socket.on('welcome', onWelcome);
-  if (onHostChanged) socket.on('host-changed', onHostChanged);
-  if (onState) socket.on('state', onState);
-  if (onBatch) socket.on('state-batch', onBatch);
-  if (onSpawn) socket.on('spawn', onSpawn);
-  if (onDespawn) socket.on('despawn', onDespawn);
-  if (onInput) socket.on('input', onInput);
+  const mapping = {
+    welcome: handlers.onWelcome,
+    'host-changed': handlers.onHostChanged,
+    state: handlers.onState,
+    'state-batch': handlers.onBatch,
+    spawn: handlers.onSpawn,
+    despawn: handlers.onDespawn,
+    'map-data': handlers.onMapData,
+    input: handlers.onInput
+  };
+
+  Object.entries(mapping).forEach(([event, fn]) => {
+    if (typeof fn === 'function') socket.on(event, fn);
+  });
 
   return socket;
 }
