@@ -33,6 +33,7 @@ let pingTimer;
 let inputSeq = 0;
 let isPivoting = false;
 const controlsTarget = new THREE.Vector3();
+let vehicleTuning = null;
 
 init();
 
@@ -117,7 +118,8 @@ function connectNetwork() {
     onSpawn: handleRemoteSpawn,
     onDespawn: handleRemoteDespawn,
     onInput: handleIncomingInput,
-    onMapData: handleMapData
+    onMapData: handleMapData,
+    onVehicleTuning: handleVehicleTuning
   });
 
   socket.on('ping-ack', (sentAt) => {
@@ -162,6 +164,13 @@ function handleIncomingInput(payload) {
 
 function handleMapData(mapData) {
   mapManager?.rebuild(mapData);
+}
+
+function handleVehicleTuning(payload) {
+  vehicleTuning = payload && typeof payload === 'object' ? payload : null;
+  if (vehicleTuning && remoteManager && typeof remoteManager.setVehicleTuning === 'function') {
+    remoteManager.setVehicleTuning(vehicleTuning);
+  }
 }
 
 function updateCarControl(vehicle, movement) {
@@ -236,18 +245,15 @@ function handlePageExit() {
 
 function updateDebug(now, dt, follow) {
   if (!debugEl) return;
-  const snapshotAge = latestSnapshot ? Math.round(now - (latestSnapshot._ts || 0)) : null;
+  const fps = dt > 0 ? 1 / dt : 0;
   const lines = [
     `Client ID: ${clientId || '…'}`,
-    `Role: Client`,
     `Ping: ${pingMs !== null ? `${Math.round(pingMs)} ms` : '…'}`,
-    `FPS dt: ${(dt * 1000).toFixed(1)} ms`
+    `FPS: ${Number.isFinite(fps) ? fps.toFixed(0) : '…'}`
   ];
-  if (snapshotAge !== null) {
-    lines.push(`Snapshot age: ${snapshotAge} ms`);
-  }
-  if (follow) {
-    lines.push(`Following: ${follow.name || 'car'}`);
-  }
   debugEl.textContent = lines.join('\n');
+}
+
+function fmtNum(v) {
+  return typeof v === 'number' && Number.isFinite(v) ? v.toFixed(3) : '…';
 }

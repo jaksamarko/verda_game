@@ -1,9 +1,14 @@
 const { Server } = require('socket.io');
 const { createPhysicsServer } = require('./physics-server');
+const path = require('path');
+const { createEnv } = require('./server-env');
 
-const CLIENT_IDLE_MS = Math.max(parseInt(process.env.SOCKET_IDLE_MS || '5000', 10) || 0, 0);
-const TICK_RATE = Math.max(parseInt(process.env.PHYSICS_TICK_HZ || '60', 10) || 0, 1);
-const SNAPSHOT_RATE = Math.max(parseInt(process.env.PHYSICS_SNAPSHOT_HZ || '15', 10) || 0, 1);
+const CLIENT_ENV_PATH = path.join(__dirname, 'public', 'env.json');
+const env = createEnv({ clientEnvPath: CLIENT_ENV_PATH });
+
+const CLIENT_IDLE_MS = Math.max(Math.trunc(env.number('SOCKET_IDLE_MS', 5000)) || 0, 0);
+const TICK_RATE = Math.max(Math.trunc(env.number('PHYSICS_TICK_HZ', 60)) || 0, 1);
+const SNAPSHOT_RATE = Math.max(Math.trunc(env.number('PHYSICS_SNAPSHOT_HZ', 15)) || 0, 1);
 
 async function createSocketServer(httpServer, { mapService } = {}) {
   const io = new Server(httpServer, {
@@ -54,6 +59,12 @@ async function createSocketServer(httpServer, { mapService } = {}) {
     }
 
     socket.emit('welcome', { id: clientId });
+
+    // Share server-side tuning values so client debug helpers match physics.
+    if (physics && physics.tuning) {
+      socket.emit('vehicle-tuning', physics.tuning);
+    }
+
     const mapPayload = mapService?.getClientMapPayload();
     if (mapPayload) {
       socket.emit('map-data', mapPayload);

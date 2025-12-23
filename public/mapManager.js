@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { SelectiveGLTFLoader } from './SelectiveGLTFLoader.js';
 import { getEnv } from './env.js';
@@ -29,6 +30,9 @@ function readMapScaleFromEnv() {
 export function createMapManager(scene, { scale = DEFAULT_MAP_SCALE } = {}) {
   let activeObjects = [];
   let activeMapRoot = null;
+  let activeCollisionDebugRoot = null;
+  let sharedCollisionEdges = null;
+  let sharedCollisionMaterial = null;
   let activeToken = 0;
   let currentScale = normalizeScale(scale, 1);
   let currentObjectTextures = null;
@@ -120,12 +124,113 @@ export function createMapManager(scene, { scale = DEFAULT_MAP_SCALE } = {}) {
       activeMapRoot.parent.remove(activeMapRoot);
     }
     activeMapRoot = null;
+
+    if (activeCollisionDebugRoot && activeCollisionDebugRoot.parent) {
+      activeCollisionDebugRoot.parent.remove(activeCollisionDebugRoot);
+    }
+    activeCollisionDebugRoot = null;
+
     activeObjects.forEach((obj) => {
       if (obj && obj.parent) {
         obj.parent.remove(obj);
       }
     });
     activeObjects = [];
+  }
+
+  function getDebugFlag() {
+    try {
+      if (typeof window !== 'undefined') {
+        if (typeof window.DEBUG === 'boolean') return window.DEBUG;
+        const fromQuery = new URLSearchParams(window.location.search).get('debug');
+        if (fromQuery && fromQuery.toLowerCase() === 'true') return true;
+        const stored = window.localStorage && window.localStorage.getItem('DEBUG');
+        if (stored && stored.toLowerCase() === 'true') return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function debugEnabled() {
+    const envVal = getEnv('DEBUG');
+    if (typeof envVal === 'string') return envVal.toLowerCase() === 'true';
+    if (typeof envVal === 'boolean') return envVal;
+    return getDebugFlag();
+  }
+
+  function ensureCollisionDebugResources() {
+    if (!sharedCollisionEdges) {
+      const unitBox = new THREE.BoxGeometry(1, 1, 1);
+      sharedCollisionEdges = new THREE.EdgesGeometry(unitBox, 1);
+      unitBox.dispose();
+    }
+    if (!sharedCollisionMaterial) {
+      sharedCollisionMaterial = new THREE.LineBasicMaterial({
+        color: 0xff00ff,
+        transparent: true,
+        opacity: 0.9
+      });
+    }
+  }
+
+  function rebuildCollisionDebug(mapData) {
+    if (!debugEnabled()) return;
+    if (!mapData || !Array.isArray(mapData.nodes)) return;
+
+    ensureCollisionDebugResources();
+
+    if (!activeCollisionDebugRoot) {
+      activeCollisionDebugRoot = new THREE.Group();
+      activeCollisionDebugRoot.name = '__map_collision_debug__';
+      scene.add(activeCollisionDebugRoot);
+    }
+
+    // Clear previous debug children.
+    while (activeCollisionDebugRoot.children.length) {
+      const child = activeCollisionDebugRoot.children.pop();
+      if (child) activeCollisionDebugRoot.remove(child);
+    }
+
+    const mapScale = currentScale;
+    const tmpPos = new THREE.Vector3();
+    const tmpQuat = new THREE.Quaternion();
+    const tmpScale = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    const halfExtents = new THREE.Vector3();
+    const rotatedCenter = new THREE.Vector3();
+
+    for (const node of mapData.nodes) {
+      const bounds = node?.bounds;
+      if (!bounds || !Array.isArray(bounds.center) || !Array.isArray(bounds.halfExtents)) continue;
+      if (bounds.center.length !== 3 || bounds.halfExtents.length !== 3) continue;
+
+      tmpPos.fromArray(node.position || [0, 0, 0]).multiplyScalar(mapScale);
+      tmpQuat.fromArray(node.quaternion || [0, 0, 0, 1]);
+      if (node.scale && node.scale.length === 3) {
+        tmpScale.fromArray(node.scale);
+      } else {
+        tmpScale.set(1, 1, 1);
+      }
+
+      // Server uses absolute scale and applies MAP_SCALE.
+      tmpScale.set(Math.abs(tmpScale.x) || 1, Math.abs(tmpScale.y) || 1, Math.abs(tmpScale.z) || 1);
+      tmpScale.multiplyScalar(mapScale);
+
+      center.fromArray(bounds.center).multiply(tmpScale);
+      rotatedCenter.copy(center).applyQuaternion(tmpQuat);
+
+      halfExtents.fromArray(bounds.halfExtents).multiply(tmpScale);
+      // Keep consistent with server's safe extents.
+      halfExtents.set(Math.max(halfExtents.x, 0.01), Math.max(halfExtents.y, 0.01), Math.max(halfExtents.z, 0.01));
+
+      const line = new THREE.LineSegments(sharedCollisionEdges, sharedCollisionMaterial);
+      line.position.copy(tmpPos).add(rotatedCenter);
+      line.quaternion.copy(tmpQuat);
+      line.scale.set(halfExtents.x * 2, halfExtents.y * 2, halfExtents.z * 2);
+      line.frustumCulled = false;
+      line.renderOrder = 2;
+      activeCollisionDebugRoot.add(line);
+    }
   }
 
   async function rebuildMap(mapData) {
@@ -156,6 +261,9 @@ export function createMapManager(scene, { scale = DEFAULT_MAP_SCALE } = {}) {
         instance.updateMatrixWorld(true);
         scene.add(instance);
         activeMapRoot = instance;
+
+        // Even if we render the full map GLB, collisions are derived from nodes.
+        rebuildCollisionDebug(mapData);
         return;
       }
     }
@@ -169,6 +277,8 @@ export function createMapManager(scene, { scale = DEFAULT_MAP_SCALE } = {}) {
       return;
     }
     activeObjects = instances.filter(Boolean);
+
+    rebuildCollisionDebug(mapData);
   }
 
   return {

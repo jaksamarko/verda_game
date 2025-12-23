@@ -78,11 +78,6 @@ function attachDebugHelpers(root, opts) {
 
 function getDebugFlag() {
   try {
-    if (typeof process !== 'undefined' && process.env && typeof process.env.DEBUG === 'string') {
-      return process.env.DEBUG.toLowerCase() === 'true';
-    }
-  } catch (_) {}
-  try {
     if (typeof window !== 'undefined' && typeof window.DEBUG === 'boolean') {
       return window.DEBUG;
     }

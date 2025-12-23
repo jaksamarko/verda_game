@@ -1,10 +1,13 @@
 const http = require('http');
-require('dotenv').config();
+const path = require('path');
 const app = require('./app');
 const { createSocketServer } = require('./socket');
 const mapService = require('./maps');
+const { createEnv } = require('./server-env');
 
-const PORT = process.env.PORT || 3000;
+const CLIENT_ENV_PATH = path.join(__dirname, 'public', 'env.json');
+const env = createEnv({ clientEnvPath: CLIENT_ENV_PATH });
+const PORT = env.number('PORT', 3000);
 
 async function start() {
   await mapService.loadMapCatalog();

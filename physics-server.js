@@ -1,19 +1,47 @@
 const RAPIERPromise = import('@dimforge/rapier3d-compat');
 
-function envNumber(name, fallback) {
-  const raw = process.env[name];
-  const num = raw !== undefined ? parseFloat(raw) : NaN;
-  return Number.isFinite(num) ? num : fallback;
+const path = require('path');
+const { loadPhysicsConfig } = require('./physics-config');
+const { clamp, createMovementState, updateCarControl } = require('./vehicle-control');
+const {
+  readWheelConnectionPointsFromModel: readWheelConnectionPointsFromModelImpl
+} = require('./vehicle-wheels-from-model');
+
+const CAR_MODEL_PATH = path.join(__dirname, 'public', 'assets', 'cars', 'suv.glb');
+
+const {
+  VEHICLE_LINEAR_DAMPING,
+  VEHICLE_ANGULAR_DAMPING,
+  VEHICLE_ENGINE_FORCE_MAX,
+  VEHICLE_ENGINE_FORCE_STEP,
+
+  STEER_ANGLE_MAX,
+  STEER_SPEED_REDUCTION,
+  STEER_MIN_FACTOR,
+
+  WHEEL_SUSPENSION_REST_LENGTH,
+  WHEEL_RADIUS,
+  WHEEL_CONNECTION_Y,
+  WHEEL_SUSPENSION_STIFFNESS,
+  WHEEL_MAX_SUSPENSION_TRAVEL,
+
+  AUTO_WHEELS_FROM_MODEL,
+  DEBUG_LOG_WHEELS,
+
+  INVERT_STEERING,
+
+  PLAYER_SPAWN_X_OFFSET,
+  PLAYER_SPAWN_Y,
+  PLAYER_SPAWN_Z
+} = loadPhysicsConfig();
+
+async function readWheelConnectionPointsFromModel({ modelPath, suspensionRestLength }) {
+  return readWheelConnectionPointsFromModelImpl({
+    modelPath,
+    suspensionRestLength,
+    debugLogWheels: DEBUG_LOG_WHEELS
+  });
 }
-
-const VEHICLE_LINEAR_DAMPING = envNumber('VEHICLE_LINEAR_DAMPING', 0.5);
-const VEHICLE_ANGULAR_DAMPING = envNumber('VEHICLE_ANGULAR_DAMPING', 0.5);
-const VEHICLE_ENGINE_FORCE_MAX = envNumber('VEHICLE_ENGINE_FORCE_MAX', 30);
-const VEHICLE_ENGINE_FORCE_STEP = envNumber('VEHICLE_ENGINE_FORCE_STEP', 1);
-
-const PLAYER_SPAWN_X_OFFSET = envNumber('PLAYER_SPAWN_X', 0);
-const PLAYER_SPAWN_Y = envNumber('PLAYER_SPAWN_Y', 1);
-const PLAYER_SPAWN_Z = envNumber('PLAYER_SPAWN_Z', 0);
 
 async function createPhysicsServer({ tickRate = 60, snapshotRate = 15, onSnapshot, mapService }) {
   const RAPIER = (await RAPIERPromise).default || (await RAPIERPromise);
@@ -51,6 +79,45 @@ async function createPhysicsServer({ tickRate = 60, snapshotRate = 15, onSnapsho
 
   const players = new Map();
 
+  let wheelConnectionPointsCs = [
+    { x: -1, y: WHEEL_CONNECTION_Y, z: -1.5 },
+    { x: 1, y: WHEEL_CONNECTION_Y, z: -1.5 },
+    { x: -1, y: WHEEL_CONNECTION_Y, z: 1.5 },
+    { x: 1, y: WHEEL_CONNECTION_Y, z: 1.5 }
+  ];
+
+  let wheelPointsSource = 'defaults';
+  if (AUTO_WHEELS_FROM_MODEL) {
+    const fromModel = await readWheelConnectionPointsFromModel({
+      modelPath: CAR_MODEL_PATH,
+      suspensionRestLength: WHEEL_SUSPENSION_REST_LENGTH
+    });
+    if (fromModel) {
+      wheelConnectionPointsCs = fromModel;
+      wheelPointsSource = 'model';
+    } else {
+      console.warn(
+        '[physics-server] AUTO_WHEELS_FROM_MODEL enabled but wheel extraction returned null. ' +
+          'Using defaults. Set DEBUG_LOG_WHEELS=true to see candidate nodes.'
+      );
+    }
+  }
+
+  if (DEBUG_LOG_WHEELS || AUTO_WHEELS_FROM_MODEL) {
+    console.log('[physics-server] wheel connection points source:', wheelPointsSource);
+    console.log('[physics-server] wheel connection points (FL,FR,RL,RR):', wheelConnectionPointsCs);
+  }
+
+  const tuning = {
+    wheelSuspensionRestLength: WHEEL_SUSPENSION_REST_LENGTH,
+    wheelRadius: WHEEL_RADIUS,
+    wheelConnectionY: WHEEL_CONNECTION_Y,
+    wheelSuspensionStiffness: WHEEL_SUSPENSION_STIFFNESS,
+    wheelMaxSuspensionTravel: WHEEL_MAX_SUSPENSION_TRAVEL,
+    wheelConnectionPointsCs,
+    chassisHalfExtents: [1, 0.5, 2]
+  };
+
   function createPlayer(id) {
     if (players.has(id)) return;
     const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
@@ -77,26 +144,27 @@ async function createPhysicsServer({ tickRate = 60, snapshotRate = 15, onSnapsho
     const vehicleController = world.createVehicleController(chassis);
     const wheelDirection = { x: 0, y: -1, z: 0 };
     const wheelAxle = { x: -1, y: 0, z: 0 };
-    // Shorter rest length and slightly smaller radius to pull the chassis down visually
-    const suspensionRestLength = 0.45;
-    const wheelRadius = 0.25;
+    const suspensionRestLength = Math.max(0, WHEEL_SUSPENSION_REST_LENGTH);
+    const wheelRadius = Math.max(0.05, WHEEL_RADIUS);
     [
-      { x: -1, y: 0, z: -1.5 },
-      { x: 1, y: 0, z: -1.5 },
-      { x: -1, y: 0, z: 1.5 },
-      { x: 1, y: 0, z: 1.5 }
+      wheelConnectionPointsCs[0],
+      wheelConnectionPointsCs[1],
+      wheelConnectionPointsCs[2],
+      wheelConnectionPointsCs[3]
     ].forEach((pos, index) => {
       vehicleController.addWheel(pos, wheelDirection, wheelAxle, suspensionRestLength, wheelRadius);
-      vehicleController.setWheelSuspensionStiffness(index, 24.0);
+      vehicleController.setWheelSuspensionStiffness(index, WHEEL_SUSPENSION_STIFFNESS);
+      vehicleController.setWheelMaxSuspensionTravel(index, WHEEL_MAX_SUSPENSION_TRAVEL);
       vehicleController.setWheelFrictionSlip(index, 1000.0);
-      vehicleController.setWheelSteering(index, pos.z < 0);
+      // Steering angle is controlled in updateCarControl(). Initialize all wheels to 0.
+      vehicleController.setWheelSteering(index, 0.0);
     });
 
     players.set(id, {
       chassis,
       collider,
       vehicleController,
-      movement: createMovementState(),
+      movement: createMovementState({ engineForceMax: VEHICLE_ENGINE_FORCE_MAX, engineForceStep: VEHICLE_ENGINE_FORCE_STEP }),
       input: {
         forward: 0,
         right: 0,
@@ -128,16 +196,33 @@ async function createPhysicsServer({ tickRate = 60, snapshotRate = 15, onSnapsho
   function step(dt) {
     players.forEach((entry) => {
       const { chassis, vehicleController, input, movement } = entry;
-      if (input.reset) {
-        chassis.setTranslation({ x: PLAYER_SPAWN_X_OFFSET, y: PLAYER_SPAWN_Y, z: PLAYER_SPAWN_Z }, true);
-        chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
-        chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
-        movement.accelerateForce.value = 0;
-        movement.brakeForce.value = 0;
-        input.reset = false;
-      }
+      const didReset = !!input.reset;
 
-      updateCarControl({ chassis, vehicleController, movement }, input);
+      updateCarControl(
+        { chassis, vehicleController, movement },
+        input,
+        {
+          spawn: { x: PLAYER_SPAWN_X_OFFSET, y: PLAYER_SPAWN_Y, z: PLAYER_SPAWN_Z },
+          // More speed: AWD by default.
+          engineWheelIndices: [0, 1, 2, 3],
+          // Steering: front wheels only.
+          steerWheelIndices: [0, 1],
+          brakeWheelIndices: [0, 1, 2, 3],
+          invertSteering: INVERT_STEERING,
+          steerAngle: STEER_ANGLE_MAX,
+          steerSpeedFactor: STEER_SPEED_REDUCTION,
+          steerMinFactor: STEER_MIN_FACTOR
+        }
+      );
+
+      // Reset is handled inside updateCarControl(). Clear the one-shot flag and
+      // also clear any held inputs so we don't immediately re-apply forces.
+      if (didReset) {
+        input.reset = false;
+        input.forward = 0;
+        input.right = 0;
+        input.brake = 0;
+      }
       vehicleController.updateVehicle(dt);
     });
 
@@ -210,6 +295,7 @@ async function createPhysicsServer({ tickRate = 60, snapshotRate = 15, onSnapsho
     createPlayer,
     removePlayer,
     updateInput,
+    tuning,
     getSnapshot: () => {
       const now = Date.now();
       const cars = Array.from(players.entries()).map(([id, entry]) => {
@@ -234,74 +320,6 @@ async function createPhysicsServer({ tickRate = 60, snapshotRate = 15, onSnapsho
       return { cars, ts: now };
     }
   };
-}
-
-function clamp(value, min, max) {
-  return Math.min(Math.max(value ?? 0, min), max);
-}
-
-function createMovementState() {
-  return {
-    forward: 0,
-    right: 0,
-    brake: 0,
-    reset: false,
-    accelerateForce: { value: 0, min: -VEHICLE_ENGINE_FORCE_MAX, max: VEHICLE_ENGINE_FORCE_MAX, step: VEHICLE_ENGINE_FORCE_STEP },
-    brakeForce: { value: 0, min: 0, max: 1, step: 0.05 }
-  };
-}
-
-function lerp(a, b, t) {
-  return a + (b - a) * t;
-}
-
-function updateCarControl(vehicle, movementInput) {
-  const { chassis, vehicleController, movement } = vehicle;
-  if (!chassis || !vehicleController || !movement) return;
-
-  const { forward, right, brake, reset } = movementInput;
-
-  if (reset) {
-    chassis.setTranslation({ x: PLAYER_SPAWN_X_OFFSET, y: PLAYER_SPAWN_Y, z: PLAYER_SPAWN_Z }, true);
-    chassis.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
-    chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
-    movement.accelerateForce.value = 0;
-    movement.brakeForce.value = 0;
-    return;
-  }
-
-  let accelerateForce = 0;
-
-  if (forward < 0) {
-    accelerateForce = movement.accelerateForce.value - movement.accelerateForce.step;
-    if (accelerateForce < movement.accelerateForce.min) accelerateForce = movement.accelerateForce.min;
-  } else if (forward > 0) {
-    accelerateForce = movement.accelerateForce.value + movement.accelerateForce.step;
-    if (accelerateForce > movement.accelerateForce.max) accelerateForce = movement.accelerateForce.max;
-  }
-
-  movement.accelerateForce.value = accelerateForce;
-
-  let brakeForce = 0;
-  if (brake > 0) {
-    brakeForce = movement.brakeForce.value + movement.brakeForce.step;
-    if (brakeForce > movement.brakeForce.max) brakeForce = movement.brakeForce.max;
-  }
-  movement.brakeForce.value = brakeForce;
-
-  const engineForce = accelerateForce;
-  [0, 1].forEach((i) => vehicleController.setWheelEngineForce(i, engineForce));
-
-  const currentSteering = vehicleController.wheelSteering(0);
-  const steerDirection = right;
-  const steerAngle = Math.PI / 4;
-  const steering = lerp(currentSteering, steerAngle * steerDirection, 0.25);
-
-  [0, 1].forEach((i) => vehicleController.setWheelSteering(i, steering));
-
-  const wheelBrake = brake * brakeForce;
-  [0, 1, 2, 3].forEach((i) => vehicleController.setWheelBrake(i, wheelBrake));
 }
 
 module.exports = { createPhysicsServer };

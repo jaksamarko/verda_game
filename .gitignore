@@ -22,6 +22,10 @@ coverage/
 # Env
 .env
 .env.*
+env.json
+
+# Blender cache files
+*.blend1
 
 # Build artifacts
 .DS_Store

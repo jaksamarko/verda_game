@@ -8,14 +8,17 @@ const OBJECT_ASSETS_DIR = path.join(__dirname, 'public', 'assets', 'objects');
 const CLIENT_ENV_PATH = path.join(__dirname, 'public', 'env.json');
 const VALID_MAP_EXTENSIONS = new Set(['.glb', '.gltf']);
 
-const DEFAULT_MAP_FILE = (process.env.DEFAULT_MAP || process.env.MAP_FILE || '').trim();
-const MAP_OBJECT_COLORMAP_URL = (process.env.MAP_OBJECT_COLORMAP_URL || '').trim();
+const { createEnv } = require('./server-env');
+const env = createEnv({ clientEnvPath: CLIENT_ENV_PATH });
+
+const DEFAULT_MAP_FILE = String(env.value('DEFAULT_MAP', env.value('MAP_FILE', '')) || '').trim();
+const MAP_OBJECT_COLORMAP_URL = String(env.value('MAP_OBJECT_COLORMAP_URL', '') || '').trim();
 
 const MAP_SCALE = readMapScale();
 
 function readMapScale() {
-  const fromProcess = Number.parseFloat(String(process.env.MAP_SCALE ?? ''));
-  if (Number.isFinite(fromProcess) && fromProcess > 0) return fromProcess;
+  const fromEnv = env.number('MAP_SCALE', NaN);
+  if (Number.isFinite(fromEnv) && fromEnv > 0) return fromEnv;
 
   try {
     // Keep server colliders consistent with client-side map rendering.
@@ -180,7 +183,10 @@ function getClientMapPayload() {
       baseName: node.baseName,
       position: node.position.slice(),
       quaternion: node.quaternion.slice(),
-      scale: node.scale.slice()
+      scale: node.scale.slice(),
+      // Include bounds so the client can draw collision debug helpers.
+      // Matches what `applyColliders()` uses.
+      ...(node.bounds ? { bounds: { center: node.bounds.center.slice(), halfExtents: node.bounds.halfExtents.slice() } } : {})
     }))
   };
 }

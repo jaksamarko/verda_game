@@ -20,6 +20,7 @@ export function connectToServer(handlers = {}) {
     spawn: handlers.onSpawn,
     despawn: handlers.onDespawn,
     'map-data': handlers.onMapData,
+    'vehicle-tuning': handlers.onVehicleTuning,
     input: handlers.onInput
   };
 
