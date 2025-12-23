@@ -22,7 +22,7 @@ Minimal Node.js static server hosting the Three.js example **physics_rapier_vehi
 4. Open http://localhost:3000 in your browser (open multiple tabs to see remote cars).
 
 Optional:
-- Copy .env.example to .env and set PORT if you want a different port.
+- Edit `public/env.json` (or start from `public/env-example.json`) to change server port and tuning.
 
 ## Controls
 - `W` / `ArrowUp`: Accelerate forward
